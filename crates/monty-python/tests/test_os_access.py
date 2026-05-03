@@ -8,6 +8,7 @@ For tests of the AbstractOS interface via custom subclasses, see test_os_access_
 """
 
 import datetime
+import os
 from pathlib import PurePosixPath
 from typing import Any
 
@@ -1053,6 +1054,34 @@ def test_get_environ_empty():
     fs = OSAccess()
     result = Monty('import os; os.environ').run(os=fs)
     assert result == snapshot({})
+
+
+def test_osaccess_environ_shallow_copy_isolates_from_caller_dict():
+    """Mutations to the caller's mapping after OSAccess() must not widen Monty's view."""
+    shared: dict[str, str] = {'ONLY': 'first'}
+    fs = OSAccess(environ=shared)
+    shared['SECRET'] = 'leaked'
+    in_sandbox = Monty("import os; 'SECRET' in os.environ").run(os=fs)
+    assert in_sandbox is False
+    getenv_result = Monty("import os; os.getenv('SECRET')").run(os=fs)
+    assert getenv_result is None
+    assert 'SECRET' not in fs.environ
+
+
+def test_osaccess_environ_does_not_alias_host_os_environ():
+    """Passing the process os.environ must not keep a live alias into the host env."""
+    sentinel = '__monty_osaccess_environ_alias_test__'
+    previous = os.environ.get(sentinel)
+    try:
+        fs = OSAccess(environ=os.environ)
+        os.environ[sentinel] = 'from_host'
+        in_sandbox = Monty(f"import os; {sentinel!r} in os.environ").run(os=fs)
+        assert in_sandbox is False
+    finally:
+        if previous is None:
+            os.environ.pop(sentinel, None)
+        else:
+            os.environ[sentinel] = previous
 
 
 # =============================================================================

@@ -447,7 +447,9 @@ class AbstractOS(ABC):
         """Get the entire environment as a dictionary.
 
         Returns:
-            A dictionary containing all environment variables.
+            A dictionary containing all environment variables. Implementations
+            that back Monty should return data isolated from any live host
+            environment mapping unless cross-process coupling is intentional.
         """
         raise NotImplementedError
 
@@ -702,7 +704,10 @@ class OSAccess(AbstractOS):
         - Monty code can only access files explicitly registered with OSAccess
         - Path traversal (e.g., `../../etc/passwd`) cannot escape to real files
         - All file content is stored in Python memory, not on disk
-        - Environment variables are isolated to the provided `environ` dict
+        - Environment variables are isolated to a **shallow copy** of the
+          `environ` mapping passed at construction (so accidental reuse of a
+          live host mapping such as `os.environ` cannot retroactively widen the
+          sandbox view).
 
         However, if `CallbackFile` is used, the callbacks run in the host
         environment and CAN access real resources. See `CallbackFile` docstring.
@@ -729,8 +734,11 @@ class OSAccess(AbstractOS):
             files: Files to register in the virtual filesystem. Use `MemoryFile`
                 for sandboxed in-memory files, or `CallbackFile` for custom logic
                 (with security caveats - see its docstring).
-            environ: Environment variables accessible to Monty code via os.getenv().
-                Isolated from the real environment.
+            environ: Environment variables accessible to Monty code via `os.getenv()`
+                and `os.environ`. Isolated from the real process environment: a
+                shallow copy is stored so mutations to the caller's dict after
+                construction do not change what Monty sees (avoids foot-guns when
+                passing a reference to the host's `os.environ`).
             root_dir: Base directory for normalizing relative file paths. Relative
                 paths in files will be prefixed with this. Default is '/'.
 
@@ -740,7 +748,7 @@ class OSAccess(AbstractOS):
                 to create a file inside another file's path).
         """
         self.files = list(files) if files else []
-        self.environ = environ or {}
+        self.environ = dict(environ) if environ is not None else {}
         # Initialize tree with root directory - / is always present
         self._tree = {'/': {}}
         root_dir = PurePosixPath(root_dir)

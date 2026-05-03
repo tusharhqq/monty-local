@@ -170,6 +170,40 @@ flowchart LR
   `TypingErrorResult.error` for path/secret patterns.
 - Compare error classes: syntax vs typing vs runtime for the same semantic bug.
 
+## 6. Host `OSAccess` / `environ` wiring (Monty library, not the wire protocol)
+
+The Hack Monty bounty is about **Monty**; the closed-source FastAPI wrapper can
+still mis-wire the official integration surface. Treat this as a **host-side**
+trust boundary whenever user code runs with `Monty(..., os=...)`.
+
+**Threats**
+
+- **`environ=os.environ` or a shared dict**: If the host keeps a live reference
+  to the real process environment (or mutates the dict after constructing
+  `OSAccess`), sandboxed code can observe new keys or values that were never
+  intended to be exposed — the classic pattern behind “we leaked `SECRET` via
+  `os.environ`” reports when the bug was actually wrapper misuse.
+- **Empty vs omitted `environ`**: Passing `None` vs `{}` vs a partial allowlist
+  must match product intent; accidental widening is a configuration bug, not a
+  VM escape.
+
+**Expected safe behavior**
+
+- The virtual env presented to Monty is an **explicit allowlist** (or an empty
+  dict), not an alias of the host’s `os.environ`, unless you deliberately want
+  that coupling.
+- `OSAccess` in this repo stores a **shallow copy** of the `environ` mapping at
+  construction so post-init mutations to the caller’s dict cannot retroactively
+  widen the sandbox view.
+
+**How to test**
+
+- Construct `OSAccess(environ=shared)`, mutate `shared` after init, assert Monty
+  does not see new keys (`crates/monty-python/tests/test_os_access.py`).
+- Regression: `OSAccess(environ=os.environ)` then set a unique key on the host
+  `os.environ`; Monty must not report membership for that key unless it was
+  present at `OSAccess` construction time.
+
 ## Testing order (recommended)
 
 1. **Serialization invariants** — fast, offline, high signal for wire bugs.
